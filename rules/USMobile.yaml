@@ -1,0 +1,19 @@
+# USMobile | Ultra Mobile PayGo + T-Mobile US
+# Mihomo: behavior: classical / format: yaml
+
+payload:
+  # Ultra Mobile
+  - DOMAIN-SUFFIX,ultramobile.com
+  - DOMAIN-SUFFIX,ultra.me
+
+  # T-Mobile US
+  - DOMAIN-SUFFIX,t-mobile.com
+
+  # Wi-Fi Calling
+  - DOMAIN-SUFFIX,mnc240.mcc310.pub.3gppnetwork.org
+  - DOMAIN-SUFFIX,mnc260.mcc310.pub.3gppnetwork.org
+
+  # T-Mobile IPv4
+  - IP-CIDR,208.54.0.0/16,no-resolve
+  - IP-CIDR,66.94.0.0/19,no-resolve
+  - IP-CIDR,206.29.176.0/22,no-resolve
