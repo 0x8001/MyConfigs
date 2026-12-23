@@ -1,19 +1,22 @@
 # USMobile | Ultra Mobile PayGo + T-Mobile US
 # Mihomo: behavior: classical / format: yaml
-
 payload:
-  # Ultra Mobile
+  # Ultra Mobile：官网、账户、激活及跳转
   - DOMAIN-SUFFIX,ultramobile.com
   - DOMAIN-SUFFIX,ultra.me
 
-  # T-Mobile US
+  # T-Mobile US：官网、消息和服务子域
   - DOMAIN-SUFFIX,t-mobile.com
 
-  # Wi-Fi Calling
+  # Wi-Fi Calling：限定 310-240 / 310-260，避免匹配其他国家的网关
   - DOMAIN-SUFFIX,mnc240.mcc310.pub.3gppnetwork.org
   - DOMAIN-SUFFIX,mnc260.mcc310.pub.3gppnetwork.org
 
-  # T-Mobile IPv4
+  # RCS / Google Jibe
+  - DOMAIN-SUFFIX,mnc240.mcc310.jibecloud.net
+  - DOMAIN-SUFFIX,mnc260.mcc310.jibecloud.net
+
+  # 沿用旧版 T-Mobile 规则中的 IPv4 段，不额外触发 DNS 查询
   - IP-CIDR,208.54.0.0/16,no-resolve
   - IP-CIDR,66.94.0.0/19,no-resolve
   - IP-CIDR,206.29.176.0/22,no-resolve
