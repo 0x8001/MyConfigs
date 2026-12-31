@@ -9,6 +9,7 @@ exec python3 -I -X utf8 /dev/fd/3 "$@" 3<<'PY'
 import argparse
 import base64
 import copy
+from functools import lru_cache
 import hashlib
 import ipaddress
 import json
@@ -29,6 +30,7 @@ import zipfile
 
 ROOT = Path('/opt/x-proxy')
 UNITS = Path('/etc/systemd/system')
+SYSTEM_NGINX = Path('/usr/sbin/nginx')
 REPOS = {'xray': 'XTLS/Xray-core', 'v2ray': 'v2fly/v2ray-core', 'hy2': 'HyNetworks/hysteria'}
 NAMES = {'1': 'Vision', '2': 'VLESS-TLS', '3': 'REALITY', '4': 'VLESS-WS',
          '5': 'VMess-WS', '6': 'Trojan', '7': 'Trojan-WS', '8': 'VLESS-gRPC',
@@ -511,7 +513,7 @@ def certificates(folder,s,prev):
 
 # Keep distro services untouched. Use a private binary when apt supplies nginx.
 def install_nginx(folder):
-    installed = Path('/usr/sbin/nginx')
+    installed = SYSTEM_NGINX
     if installed.is_file():
         shutil.copyfile(installed,folder/'nginx')
         (folder/'nginx').chmod(0o755)
@@ -519,10 +521,17 @@ def install_nginx(folder):
     print('未安装 nginx，从本机 APT 源提取独立 nginx 二进制，不启动系统 nginx.service。')
     with tempfile.TemporaryDirectory(dir=folder) as td:
         tmp = Path(td)
-        run('apt-get','download','nginx',cwd=tmp)
-        run('dpkg-deb','-x',next(tmp.glob('nginx_*.deb')),tmp/'deb')
-        src = tmp/'deb/usr/sbin/nginx'
-        check(src.is_file(),'当前发行版 nginx 包不包含二进制，请先安装系统 nginx。')
+        # Older Debian/Ubuntu releases ship nginx as a metapackage.
+        for package_name in ('nginx','nginx-light'):
+            run('apt-get','download',package_name,cwd=tmp)
+            deb = next(tmp.glob(package_name+'_*.deb'),None)
+            check(deb, f'找不到下载的 {package_name} 安装包。')
+            target = tmp/package_name
+            run('dpkg-deb','-x',deb,target)
+            src = target/'usr/sbin/nginx'
+            if src.is_file():
+                break
+        check(src.is_file(),'未找到 nginx 二进制，请先准备系统 nginx。')
         shutil.copyfile(src,folder/'nginx')
         (folder/'nginx').chmod(0o755)
 
@@ -535,8 +544,28 @@ def filename(core):
     return core + ('.conf' if core=='nginx' else '.json')
 
 
-def service_text(core,config):
-    command = {'nginx':'-e stderr -p %d/ -c nginx.conf', 'hy2':'server --disable-update-check -c hy2.json',
+@lru_cache(maxsize=1)
+def systemd_version():
+    # Check PID 1, not the on-disk systemctl client after a package upgrade.
+    version = output('systemctl','show','--property=Version','--value')
+    number = re.match(r'^([0-9]+)',version)
+    check(number, f'无法识别正在运行的 systemd 版本：{version!r}')
+    major = int(number[1])
+    check(major >= 247, f'当前 systemd {major} 缺少 LoadCredential，需要 247+。未安装或修改服务。')
+    return major
+
+
+def nginx_flags(binary):
+    # nginx 1.18 lacks -e. Probe the actual binary, not the OS version.
+    help_text = output(binary,'-h',stderr=subprocess.STDOUT)
+    return ['-e','stderr'] if re.search(r'(?m)^\s*-e\s+',help_text) else []
+
+
+def service_text(core,config,*,version,nginx_args=()):
+    # v247's system manager loads credentials into /run/credentials/<unit>.
+    directory = '%d' if version >= 252 else '/run/credentials/%n'
+    nginx_cmd = ' '.join([*nginx_args,'-p',directory+'/','-c','nginx.conf'])
+    command = {'nginx':nginx_cmd, 'hy2':'server --disable-update-check -c hy2.json',
                'xray':'run -c xray.json','v2ray':'run -c v2ray.json'}[core]
     files = [filename(core)]
     if 'tls.key' in config:
@@ -552,7 +581,7 @@ Wants=network-online.target
 Type=exec
 DynamicUser=yes
 RuntimeDirectory=xproxy-{core}
-WorkingDirectory=%d
+WorkingDirectory={directory}
 {credentials}
 ExecStart={ROOT}/current/{core} {command}
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -583,7 +612,7 @@ def verify(folder,s):
                 if 'tls.key' in (tmp/'test.conf').read_text():
                     for name in ['tls.crt','tls.key']:
                         (tmp/name).symlink_to(folder/name)
-                run(binary,'-t','-e','stderr','-p',td+'/','-c','test.conf')
+                run(binary,'-t',*nginx_flags(binary),'-p',td+'/','-c','test.conf')
         else:
             args = ['run','-test'] if core=='xray' else ['test']
             run(binary,*args,'-c',filename(core),cwd=folder)
@@ -760,7 +789,8 @@ def deploy(prev,s,updates=(),refresh=False):
             s['reality'] = reality_keys(d/'xray')
         for core,text in configs(s).items():
             put(d/filename(core),text)
-            put(d/unit(core),service_text(core,text))
+            flags = nginx_flags(d/core) if core=='nginx' else []
+            put(d/unit(core),service_text(core,text,version=systemd_version(),nginx_args=flags))
         put(d/'state.json',dump(s))
         verify(d,s)
         d.chmod(0o711)
@@ -814,7 +844,9 @@ def main():
     arch()
     for cmd in ('openssl','systemctl','ss','curl'):
         check(shutil.which(cmd),'缺少依赖：'+cmd)
-    check(int(output('systemctl','--version').split()[1])>=252,'需要 systemd 252+。')
+    version = systemd_version()
+    if not args.refresh_cert:
+        print(f'systemd {version}' + (' · 兼容模式' if version < 252 else ''))
     ROOT.mkdir(mode=0o711,exist_ok=True)
     check(not ROOT.is_symlink() and ROOT.stat().st_uid==0 and not ROOT.stat().st_mode & 0o022,'安装路径权限不安全。')
     marker = ROOT/'.myconfigs-v1'

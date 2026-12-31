@@ -4,7 +4,7 @@
 
 ## 首次运行
 
-目标环境：Debian 12+ / Ubuntu 24.04+，Linux amd64 或 arm64，systemd 252+、Python 3.9+、OpenSSL、curl、CA 证书和 `ss`。安装前检查所用 TCP/UDP 端口以及 DNS，当前公网监听为 IPv4。把脚本保存为 `/root/x-proxy-install.sh`，只允许管理员修改。
+目标环境：Debian 11+ / Ubuntu 22.04+，Linux amd64 或 arm64，systemd 247+、Python 3.9+、OpenSSL、curl、CA 证书和 `ss`。以 `systemctl show --property=Version --value` 返回的运行中版本为准，247–251 自动使用兼容凭据目录，低于 247 停止安装。安装前检查所用 TCP/UDP 端口以及 DNS，当前公网监听为 IPv4。把脚本保存为 `/root/x-proxy-install.sh`，只允许管理员修改。
 
 ```bash
 # 在 Debian/Ubuntu 上按需准备依赖，只有 HTTP-01 需要 certbot
@@ -17,7 +17,7 @@ bash /root/x-proxy-install.sh            # root 交互安装/管理
 - 直接输入 `1`–`12` 安装单协议，`21`–`25` 为组合。`26` 自选，例如 `1 3 5 11`。`1` 和 `2` 互斥。`23` = VLESS Vision + VMess WS + HY2；`24` = REALITY Vision + HY2，可填公网 IPv4 和独立的 REALITY 目标域名。目标要求支持 TLS 1.3 / HTTP/2，不得解析回本机。无需把入口节点写进安装脚本。
 - `1/2` 使用 Xray 终止 TLS，回落到仅本机可访问的独立 Nginx，WS 按路径转到各自的回环端口。没有 `1/2` 时由 Nginx 为 WS 终止 TLS。网站默认只返回 `OK`。Trojan TCP、REALITY、gRPC、XHTTP、SS2022 各用独立端口；HY2 可用同号 UDP。仅放行菜单标注的公网入口，不开放回环端口。确认前会检查端口占用。
 - VMess 可选 Xray 或原生 V2Ray。新核心默认读官方 GitHub Releases 最新稳定版，也可选择指定稳定版或预发布版。使用 `XTLS/Xray-core`、`v2fly/v2ray-core`、`HyNetworks/hysteria` 对应架构资产的 GitHub SHA-256；缺摘要或不匹配就停止。校验用于检测文件不一致，并非独立第三方签名。已有核心不会因新增用户而升级。
-- Nginx 在需要时复制 `/usr/sbin/nginx`，否则通过系统 APT 下载 `nginx` 包并提取二进制，不启动系统 `nginx.service`。如果包不含二进制或动态库不全，需先准备支持 TLS 的 Nginx。菜单 `36` 对 Nginx 是重新复制或提取，并不负责更新系统包。每种核心最多运行一个实例，Nginx 一个 worker，无常驻管理面板。
+- Nginx 在需要时复制 `/usr/sbin/nginx`，否则通过系统 APT 下载 `nginx` 包并提取二进制（若为元包则尝试 `nginx-light`），不启动系统 `nginx.service`。如果包不含二进制或动态库不全，需先准备支持 TLS 的 Nginx。菜单 `36` 对 Nginx 是重新复制或提取，并不负责更新系统包。每种核心最多运行一个实例，Nginx 一个 worker，无常驻管理面板。
 
 ## 证书与续期
 

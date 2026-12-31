@@ -51,7 +51,7 @@ class Installer(unittest.TestCase):
             configs = x.configs(s)
             self.assertEqual(set(configs),x.services(s))
             for core, config in configs.items():
-                unit = x.service_text(core,config)
+                unit = x.service_text(core,config,version=252)
                 self.assertIn('DynamicUser=yes',unit)
                 self.assertEqual('tls.key' in config,'LoadCredential=tls.key:' in unit)
                 self.assertNotIn('serveronly',unit)
@@ -64,6 +64,57 @@ class Installer(unittest.TestCase):
                     self.assertEqual(node['xhttp-opts']['path'],s['paths'][k])
                 if k in x.REAL:
                     self.assertTrue(node['reality-opts']['support-x25519mlkem768'])
+
+    def test_systemd_versions(self):
+        x = self.x
+        self.addCleanup(x.systemd_version.cache_clear)
+        for version,expected in [('247.3-7+deb11u6',247),('249.11-0ubuntu3',249),('252',252),('255.4',255)]:
+            x.systemd_version.cache_clear()
+            with patch.object(x,'output',return_value=version) as call:
+                self.assertEqual(x.systemd_version(),expected)
+                self.assertEqual(x.systemd_version(),expected)
+                call.assert_called_once_with('systemctl','show','--property=Version','--value')
+        for version in ('245.4','unknown'):
+            x.systemd_version.cache_clear()
+            with patch.object(x,'output',return_value=version), self.assertRaises(RuntimeError):
+                x.systemd_version()
+
+    def test_old_systemd_credentials(self):
+        x = self.x
+        for v in (247,249,251,252,255):
+            directory = '/run/credentials/%n' if v<252 else '%d'
+            for core,config in x.configs(self.state('23','v2ray')).items():
+                unit = x.service_text(core,config,version=v)
+                self.assertIn('WorkingDirectory='+directory+'\n',unit)
+                self.assertIn('LoadCredential='+x.filename(core)+':',unit)
+                self.assertIn('DynamicUser=yes',unit)
+                if v<252:
+                    self.assertNotIn('%d',unit)
+                if core=='nginx':
+                    self.assertIn('-p '+directory+'/ -c nginx.conf',unit)
+
+    def test_nginx_help_probe(self):
+        x = self.x
+        for help_text,expected in [('  -e filename   : set error log',True),('  -t : test',False)]:
+            with patch.object(x,'output',return_value=help_text):
+                flags = x.nginx_flags('nginx')
+            unit = x.service_text('nginx','tls.key',version=249,nginx_args=flags)
+            self.assertEqual('-e stderr' in unit,expected)
+            self.assertIn('LoadCredential=tls.key:',unit)
+
+    def test_nginx_metapackage(self):
+        x = self.x
+        def fake(*args,**kwargs):
+            if args[0]=='apt-get':
+                (kwargs['cwd']/(args[2]+'_1.deb')).touch()
+            elif args[-1].name=='nginx-light':
+                binary=args[-1]/'usr/sbin/nginx'
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(b'nginx')
+        with tempfile.TemporaryDirectory() as td, patch.object(x,'run',side_effect=fake), \
+             patch.object(x,'SYSTEM_NGINX',Path(td)/'missing'), contextlib.redirect_stdout(io.StringIO()):
+            x.install_nginx(Path(td))
+            self.assertEqual((Path(td)/'nginx').read_bytes(),b'nginx')
 
     def test_fallback_and_ws(self):
         x = self.x
